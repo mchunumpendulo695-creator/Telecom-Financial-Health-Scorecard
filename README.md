@@ -197,7 +197,8 @@ python -m streamlit run python/app.py
 
 Access the live Streamlit dashboard here:
 
-[View the live dashboard]([http://localhost:8501](https://telecom-financial-health-scorecard-abmfjz8qpqzu8re7suspam.streamlit.app/))
+
+[View the live dashboard](https://telecom-financial-health-scorecard-abmfjz8qpqzu8re7suspam.streamlit.app/)
 
 ## Dashboard Preview
 
