@@ -1,3 +1,4 @@
+-- Practice version only. The dashboard uses python/scoring.py, which treats missing data differently.
 -- ============================================================
 -- Telecom Risk Project
 -- 02_risk_signals.sql

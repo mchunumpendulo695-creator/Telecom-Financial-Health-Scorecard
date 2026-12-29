@@ -1,7 +1,7 @@
-import mysql.connector
+from pathlib import Path
+
 import pandas as pd
 import streamlit as st
-import matplotlib.pyplot as plt
 import altair as alt
 
 # ============================================================
@@ -31,49 +31,11 @@ st.markdown(
 )
 
 # ------------------------------------------------------------
-# 3. Load Financial + Risk Data
+# 3. Load Financial + Risk Data (built by python/scoring.py)
 # ------------------------------------------------------------
 
-try:
-    # Try connecting to local MySQL database
-    connection = mysql.connector.connect(
-        host="localhost", 
-        user="root", 
-        password="", 
-        database="telecom_project"
-    )
-
-    query = """
-    SELECT
-        f.company,
-        f.fiscal_year,
-        f.revenue_zar_m,
-        f.ebitda_zar_m,
-        f.net_profit_loss_zar_m,
-        f.subscribers_m,
-
-        r.revenue_risk,
-        r.profit_risk,
-        r.margin_risk,
-        r.subscriber_value_risk,
-        r.total_risk_score,
-        r.risk_category
-
-    FROM telecom_financials f
-
-    JOIN telecom_risk_scores r
-        ON f.company = r.company
-        AND f.fiscal_year = r.fiscal_year
-
-    ORDER BY f.company, f.fiscal_year;
-    """
-
-    df = pd.read_sql(query, connection)
-    connection.close()
-
-except Exception:
-    # Fallback for Streamlit Community Cloud or offline execution
-    df = pd.read_csv("data/telecom_analytical.csv")
+DATA = Path(__file__).resolve().parents[1] / "data"
+df = pd.read_csv(DATA / "telecom_analytical.csv")
 
 
 # ------------------------------------------------------------
@@ -119,7 +81,7 @@ current_year = int(latest["fiscal_year"])
 # 6. Trend Arrow
 # ------------------------------------------------------------
 
-if len(filtered_df) >= 2:
+if len(filtered_df) >= 2 and (filtered_df.tail(2)["signals_tested"] == 4).all():
 
     previous_score = int(filtered_df.iloc[-2]["total_risk_score"])
 
@@ -160,7 +122,10 @@ col1, col2, col3 = st.columns(3)
 
 with col1:
 
-    st.metric("Current Risk Score", current_score)
+    shown = str(current_score)
+    if latest["max_possible_score"] > current_score:
+        shown = f"at least {current_score}"
+    st.metric("Current Risk Score", shown)
 
 with col2:
 
@@ -178,6 +143,10 @@ with col3:
 st.subheader("Risk Score Trend")
 
 trend_data = filtered_df[["fiscal_year", "total_risk_score"]].copy()
+# Years with untested signals are left as gaps rather than plotted as low scores.
+trend_data["total_risk_score"] = trend_data["total_risk_score"].where(
+    filtered_df["signals_tested"] == 4
+)
 trend_data["fiscal_year"] = trend_data["fiscal_year"].astype(int).astype(str)
 
 # Create an Altair line chart with forced horizontal labels (labelAngle=0)
@@ -200,7 +169,8 @@ chart = (
     .properties(height=350)
 )
 
-st.altair_chart(chart, use_container_width=True)
+st.altair_chart(chart, width="stretch")
+st.caption("Years with missing data are not plotted.")
 
 
 # ------------------------------------------------------------
@@ -210,74 +180,45 @@ st.altair_chart(chart, use_container_width=True)
 st.subheader("Top Contributing Risk Factors")
 
 risk_factors = {
-    "Revenue decline": int(latest["revenue_risk"]),
-    "Negative net profit": int(latest["profit_risk"]),
-    "EBITDA margin decline": int(latest["margin_risk"]),
-    "Subscriber value decline": int(latest["subscriber_value_risk"]),
+    "Revenue decline": latest["revenue_risk"],
+    "Negative net profit": latest["profit_risk"],
+    "EBITDA margin decline": latest["margin_risk"],
+    "Subscriber value decline": latest["subscriber_value_risk"],
 }
 
-ranked_factors = sorted(
-    risk_factors.items(), key=lambda x: x[1], reverse=True
-)
+active = {name: int(p) for name, p in risk_factors.items() if pd.notna(p) and p > 0}
+untested = [name for name, p in risk_factors.items() if pd.isna(p)]
 
-active_factors = [
-    (factor, points) for factor, points in ranked_factors if points > 0
-]
+for name, points in sorted(active.items(), key=lambda x: x[1], reverse=True):
+    st.write(f"**{name}**: {points} risk point" + ("s" if points != 1 else ""))
 
-if active_factors:
-
-    for factor, points in active_factors[:3]:
-
-        st.write(
-            f"**{factor}** — {points} risk point"
-            + ("s" if points != 1 else "")
-        )
-
-else:
-
+if untested:
+    st.warning("Not testable (data missing): " + ", ".join(untested))
+elif not active:
     st.success("No risk factors are currently contributing to the score.")
 
 
 # ------------------------------------------------------------
-# 11. Company-Specific Analyst Notes
+# 11. Analyst Note (built from the computed values)
 # ------------------------------------------------------------
 
-analyst_notes = {
-    "Cell C": """
-    Cell C currently carries a relatively low modelled risk score,
-    but its historical financial position warrants caution. The model
-    captures operating indicators such as profitability and subscriber
-    value, but does not include balance-sheet measures such as debt,
-    liquidity or solvency.
-    """,
-    "MTN": """
-    MTN generally shows strong operating performance but has experienced
-    periods of significant financial pressure. The 2024 score is driven
-    by multiple simultaneous risk signals, making that period a clear
-    warning point despite the improvement in reported performance in 2025.
-    """,
-    "Telkom": """
-    Telkom shows the highest average risk score in the model, with several
-    periods of margin pressure and a particularly severe deterioration in
-    2023. The 2023 High Risk classification reflects the combination of
-    declining revenue, negative profit and weaker EBITDA margin.
-    """,
-    "Vodacom": """
-    Vodacom has relatively stable financial performance and avoids the
-    model's High Risk category. However, recurring Medium Risk periods
-    indicate that margin and subscriber-value pressures should continue
-    to be monitored.
-    """,
-}
+complete = company_df[company_df["signals_tested"] == 4]
+high_years = company_df.loc[company_df["risk_category"] == "High Risk", "fiscal_year"]
+
+note = f"{selected_company}: all four signals can be tested in {len(complete)} of {len(company_df)} years."
+if len(complete) >= 5:
+    note += f" Average score in those years: {complete['total_risk_score'].mean():.2f} out of 5."
+else:
+    note += " This is too little to rank against the other companies."
+if len(high_years):
+    note += " High Risk years: " + ", ".join(str(int(y)) for y in high_years) + "."
+note += (
+    " The subscriber signal uses total revenue divided by subscribers, which is not true ARPU "
+    "and may not be comparable between companies. Debt and liquidity are not measured."
+)
 
 st.subheader("Analyst Note")
-
-st.info(
-    analyst_notes.get(
-        selected_company,
-        "The selected company should be monitored using the financial risk indicators shown above.",
-    )
-)
+st.info(note)
 
 
 # ------------------------------------------------------------
@@ -311,7 +252,7 @@ metrics.columns = [
 
 metrics["Year"] = metrics["Year"].astype(int).astype(str)
 
-st.dataframe(metrics, use_container_width=True, hide_index=True)
+st.dataframe(metrics, width="stretch", hide_index=True)
 
 
 # ------------------------------------------------------------
@@ -339,6 +280,9 @@ with st.expander("Risk Score Methodology"):
         2-3 = Medium Risk
 
         4+ = High Risk
+
+        A signal with missing data is not tested. If the missing points
+        could change the category, the year shows Insufficient data.
         """
     )
 

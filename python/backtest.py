@@ -1,4 +1,5 @@
-import mysql.connector
+from pathlib import Path
+
 import pandas as pd
 
 # ============================================================
@@ -6,44 +7,8 @@ import pandas as pd
 # Python Risk Analysis & Backtesting
 # ============================================================
 
-# ------------------------------------------------------------
-# 1. Connect to MySQL
-# ------------------------------------------------------------
-
-connection = mysql.connector.connect(
-    host="localhost",
-    user="root",
-    password="",
-    database="telecom_project"
-)
-
-print("Connected")
-
-
-# ------------------------------------------------------------
-# 2. Load financial data + risk scores
-# ------------------------------------------------------------
-
-query = """
-SELECT
-    f.company,
-    f.fiscal_year,
-    f.revenue_zar_m,
-    f.net_profit_loss_zar_m,
-    r.revenue_risk,
-    r.profit_risk,
-    r.margin_risk,
-    r.subscriber_value_risk,
-    r.total_risk_score,
-    r.risk_category
-FROM telecom_financials f
-JOIN telecom_risk_scores r
-    ON f.company = r.company
-    AND f.fiscal_year = r.fiscal_year
-ORDER BY f.company, f.fiscal_year;
-"""
-
-df = pd.read_sql(query, connection)
+DATA = Path(__file__).resolve().parents[1] / "data"
+df = pd.read_csv(DATA / "telecom_analytical.csv")
 
 
 # ------------------------------------------------------------
@@ -124,7 +89,7 @@ df["next_year_profit_change"] = (
 # 8. Identify Next-Year Negative Profit
 # ------------------------------------------------------------
 
-df["next_year_loss"] = (df["next_year_profit"] < 0)
+df["next_year_loss"] = (df["next_year_profit"] < 0).where(df["next_year_profit"].notna())
 
 
 # ------------------------------------------------------------
@@ -194,11 +159,4 @@ high_risk["next_year_revenue_growth_pct"] = (
 print(high_risk.to_string(index=False))
 
 
-# ------------------------------------------------------------
-# 12. Close MySQL Connection
-# ------------------------------------------------------------
-
-connection.close()
-
-print("\nConnection closed.")
 print("\nBacktesting complete!")
